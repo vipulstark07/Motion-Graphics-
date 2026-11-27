@@ -5,12 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Drywall Wall Build</title>
 <style>
-  :root { color-scheme: dark; --bg: #0c1620; --bg-glow: #18293a; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    background: radial-gradient(60% 70% at 50% 45%, var(--bg-glow) 0%, var(--bg) 72%), var(--bg);
-    overflow: hidden;
-  }
+  html, body { margin: 0; height: 100%; background: transparent; }
+  body { overflow: hidden; }
   canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; }
 </style>
 <script type="importmap">
@@ -35,7 +31,9 @@
  *    05 Mud     a taping knife pulls compound up each seam, screw heads spotted
  *    06 Paint   a roller paints the wall one 2' column at a time
  *    07 Reveal  the right side peels back in steps to show every layer
- *    then rewinds to bare floor and starts again.
+ *    then rewinds to nothing and starts again.
+ *
+ *  Background is fully transparent: only the drywall elements render.
  *
  *  Units: 1 unit = 1 foot. Everything is procedural, no image files.
  * ===================================================================== */
@@ -48,6 +46,7 @@ const CONFIG = {
   speed: 1,                // playback speed
   parallax: true,          // camera follows the pointer slightly
   autoSway: true,          // slow idle camera drift
+  groundShadow: true,      // soft contact shadows under the objects (set false for none)
 };
 
 /* ---------- real-world dimensions ---------- */
@@ -162,39 +161,6 @@ const tapeTex = canvasTex(64, 512, (g, w, h) => {
   g.fillStyle = 'rgba(90,70,40,.22)'; g.fillRect(w / 2 - 1, 0, 2, h);    // centre crease
   speckle(g, w, h, 1200, ['rgba(0,0,0,.05)']);
 });
-const floorTex = canvasTex(2048, 2048, (g, w, h) => {
-  g.fillStyle = '#131f2b'; g.fillRect(0, 0, w, h);
-  const px = w / 64;                                                     // 64 ft square, 1 ft grid
-  for (let i = 0; i <= 64; i++) {
-    const major = i % 4 === 0;
-    g.fillStyle = major ? 'rgba(150,185,215,.13)' : 'rgba(150,185,215,.045)';
-    const lw = major ? 2 : 1;
-    g.fillRect(i * px, 0, lw, h); g.fillRect(0, i * px, w, lw);
-  }
-});
-const floorAlpha = canvasTex(512, 512, (g, w, h) => {
-  const grd = g.createRadialGradient(w / 2, h * 0.46, 0, w / 2, h * 0.46, w * 0.42);
-  grd.addColorStop(0, '#fff'); grd.addColorStop(0.4, '#aaa'); grd.addColorStop(1, '#000');
-  g.fillStyle = grd; g.fillRect(0, 0, w, h);
-}, false);
-const drawDim = (g, w, h) => {                 // blueprint dimension string: 12'-0", ticks at 16" O.C.
-  const y = 70, s = w / 12.6, x0 = 0.3 * s;
-  g.strokeStyle = g.fillStyle = 'rgba(240,182,74,1)';
-  g.lineWidth = 3;
-  g.beginPath(); g.moveTo(x0 - 20, y); g.lineTo(x0 + 12 * s + 20, y); g.stroke();
-  for (let i = 0; i <= 9; i++) {
-    const x = x0 + i * OC * s;
-    g.beginPath(); g.moveTo(x, y - 14); g.lineTo(x, y + 14); g.stroke();
-  }
-  g.lineWidth = 5;
-  [x0, x0 + 12 * s].forEach(x => { g.beginPath(); g.moveTo(x - 18, y + 18); g.lineTo(x + 18, y - 18); g.stroke(); });
-  g.font = '600 54px Menlo, Consolas, monospace'; g.textAlign = 'center';
-  g.fillText(`12'-0"`, x0 + 6 * s, y + 82);
-  g.font = '600 34px Menlo, Consolas, monospace';
-  g.fillText(`16" O.C.`, x0 + 0.5 * OC * s, y - 28);
-};
-const dimTex = canvasTex(2400, 200, drawDim);
-
 /* ---------- section-reveal clipping planes (keep x <= constant) ---------- */
 const OPEN = 6.6;                                    // beyond the wall = nothing clipped
 const paintClip = new THREE.Plane(new THREE.Vector3(-1, 0, 0), OPEN);
@@ -224,20 +190,16 @@ const napMat = mk({ color: new THREE.Color(CONFIG.paintColor).multiplyScalar(0.9
 const woodMat = mk({ color: 0x8d6a46, roughness: 0.85 });
 const plasticMat = mk({ color: 0xe6e8e5, roughness: 0.55 });
 const lidMat = mk({ color: 0x34414e, roughness: 0.6 });
-const floorMat = mk({ map: floorTex, alphaMap: floorAlpha, transparent: true, roughness: 0.92, depthWrite: false });
-const dimMat = new THREE.MeshBasicMaterial({ map: dimTex, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
 
 const shadowed = (m, cast = true, recv = true) => { m.castShadow = cast; m.receiveShadow = recv; return m; };
 
-/* ---------- floor + dimension string ---------- */
-const floor = new THREE.Mesh(new THREE.PlaneGeometry(64, 64), floorMat);
-floor.rotation.x = -Math.PI / 2; floor.position.set(-1, 0, 3);
-floor.receiveShadow = true; floor.renderOrder = -2;
-scene.add(floor);
-
-const dim = new THREE.Mesh(new THREE.PlaneGeometry(12.6, 1.05), dimMat);
-dim.rotation.x = -Math.PI / 2; dim.position.set(0, 0.005, 1.25); dim.renderOrder = -1;
-scene.add(dim);
+/* ---------- invisible ground: renders nothing but the objects' soft shadows ---------- */
+if (CONFIG.groundShadow) {
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.ShadowMaterial({ opacity: 0.28 }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(-1, 0, 3);
+  ground.receiveShadow = true; ground.renderOrder = -2;
+  scene.add(ground);
+}
 
 /* ---------- steel framing ---------- */
 function studGeometry(len) {
@@ -416,7 +378,6 @@ function applyBuild(t) {
   topTrack.visible = tt > 0;
   topTrack.position.y = WALL_H - TRACK_H + (1 - easeOut(tt)) * 1.6;
   topTrack.scale.x = Math.max(easeOut(tt), 1e-4);
-  dimMat.opacity = 0.8 * easeOut(seg(t, 0.2, 1.4)) * (1 - seg(t, 10.8, 13));
 
   // 02 Hang
   boards.forEach(b => {
